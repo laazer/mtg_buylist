@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>MTG Buylist Builder</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+
+  <style>
+    :root {
+      --glass-bg: rgba(255, 255, 255, 0.15);
+      --glass-border: rgba(255, 255, 255, 0.35);
+      --accent: #7dd3fc;
+      --accent-strong: #38bdf8;
+      --text: #e5e7eb;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: Inter, system-ui, sans-serif;
+      background: radial-gradient(1200px at top left, #1e293b, #020617);
+      color: var(--text);
+      margin: 0;
+      padding: 24px;
+    }
+
+    h1 { margin-bottom: 8px; }
+
+    .glass {
+      background: var(--glass-bg);
+      backdrop-filter: blur(14px) saturate(160%);
+      border: 1px solid var(--glass-border);
+      border-radius: 16px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.35);
+    }
+
+    .layout {
+      display: grid;
+      grid-template-columns: 1fr 320px;
+      gap: 24px;
+    }
+
+    textarea {
+      width: 100%;
+      height: 160px;
+      background: rgba(0,0,0,0.35);
+      border: 1px solid var(--glass-border);
+      color: var(--text);
+      border-radius: 12px;
+      padding: 12px;
+      resize: vertical;
+      font-family: monospace;
+    }
+
+    button, select {
+      padding: 8px 14px;
+      border-radius: 10px;
+      border: none;
+      background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+      color: #020617;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 0.9rem;
+    }
+
+    th, td {
+      padding: 8px;
+      border-bottom: 1px solid rgba(255,255,255,0.15);
+    }
+
+    th {
+      cursor: pointer;
+      color: #bae6fd;
+    }
+
+    tr:hover { background: rgba(255,255,255,0.08); }
+
+    input.qty {
+      width: 50px;
+      background: rgba(0,0,0,0.35);
+      border: 1px solid var(--glass-border);
+      color: var(--text);
+      border-radius: 6px;
+      text-align: center;
+    }
+
+    .price { text-align: right; }
+
+    .image-panel img {
+      width: 100%;
+      border-radius: 12px;
+      display: none;
+    }
+
+    .controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 12px;
+    }
+
+    .pagination {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+  </style>
+</head>
+<body>
+
+<h1>🧙 MTG Buylist Builder</h1>
+<p>Editable, sortable, pageable card buy list.</p>
+
+<div class="layout">
+
+  <div class="glass" style="padding:16px;">
+    <textarea id="deckList" placeholder="1 Sol Ring\n2 Forest\n1 Rhystic Study"></textarea>
+    <button onclick="parseDeckList()">Parse Decklist</button>
+
+    <table>
+      <thead>
+        <tr>
+          <th></th>
+          <th onclick="sortBy('name')">Card</th>
+          <th onclick="sortBy('qty')">Qty</th>
+          <th onclick="sortBy('price')" class="price">USD</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="cardTable"></tbody>
+    </table>
+
+    <div class="controls">
+      <div class="pagination">
+        Rows:
+        <select id="pageSize" onchange="render()">
+          <option>5</option>
+          <option>10</option>
+          <option>25</option>
+          <option>50</option>
+          <option>100</option>
+          <option>250</option>
+        </select>
+        <button onclick="prevPage()">◀</button>
+        <button onclick="nextPage()">▶</button>
+      </div>
+      <div><strong>Total: $<span id="total">0.00</span></strong></div>
+      <button onclick="exportCSV()">Export CSV</button>
+    </div>
+  </div>
+
+  <div class="glass image-panel" style="padding:16px;">
+    <div id="imgHint">Hover a card</div>
+    <img id="cardImage" />
+  </div>
+
+</div>
+
+<script>
+  let cards = [];
+  let sortKey = 'name';
+  let sortDir = 1;
+  let page = 0;
+
+  const table = document.getElementById('cardTable');
+  const totalEl = document.getElementById('total');
+
+  function parseDeckList() {
+    cards = [];
+    page = 0;
+    const lines = deckList.value.split(/\n+/);
+    const map = {};
+
+    lines.forEach(l => {
+      const m = l.match(/^(\d+)\s+(.+)$/);
+      if (!m) return;
+      map[m[2]] = (map[m[2]] || 0) + Number(m[1]);
+    });
+
+    Object.entries(map).forEach(([name, qty]) => cards.push({ name, qty, price: null }));
+    cards.forEach(loadPrice);
+    render();
+  }
+
+  async function loadPrice(card) {
+    try {
+      const r = await fetch(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(card.name)}`);
+      const d = await r.json();
+      card.price = d.prices?.usd ? Number(d.prices.usd) : null;
+      render();
+    } catch {}
+  }
+
+  function render() {
+    table.innerHTML = '';
+    const size = Number(pageSize.value);
+
+    const sorted = [...cards].sort((a,b)=>{
+      if (a[sortKey] < b[sortKey]) return -1 * sortDir;
+      if (a[sortKey] > b[sortKey]) return 1 * sortDir;
+      return 0;
+    });
+
+    const slice = sorted.slice(page * size, page * size + size);
+
+    slice.forEach(card => {
+      const row = document.createElement('tr');
+      row.innerHTML = `
+        <td><input type="checkbox" checked onchange="updateTotal()"></td>
+        <td>${card.name}</td>
+        <td><input class="qty" type="number" min="0" value="${card.qty}" onchange="card.qty=this.value;updateTotal()"></td>
+        <td class="price">${card.price ? card.price.toFixed(2) : '—'}</td>
+        <td><button onclick="removeCard('${card.name}')">✕</button></td>
+      `;
+
+      row.onmouseenter = () => showImage(card.name);
+      table.appendChild(row);
+    });
+
+    updateTotal();
+  }
+
+  function sortBy(key) {
+    sortDir = sortKey === key ? -sortDir : 1;
+    sortKey = key;
+    render();
+  }
+
+  function removeCard(name) {
+    cards = cards.filter(c => c.name !== name);
+    render();
+  }
+
+  function prevPage() { if (page > 0) page--; render(); }
+  function nextPage() { if ((page+1)*pageSize.value < cards.length) page++; render(); }
+
+  function updateTotal() {
+    let t = 0;
+    [...table.rows].forEach(r => {
+      if (!r.cells[0].querySelector('input').checked) return;
+      const qty = Number(r.cells[2].querySelector('input').value);
+      const price = Number(r.cells[3].textContent);
+      if (!isNaN(price)) t += qty * price;
+    });
+    totalEl.textContent = t.toFixed(2);
+  }
+
+  async function showImage(name) {
+    const r = await fetch(`https://api.scryfall.com/cards/named?exact=${encodeURIComponent(name)}`);
+    const d = await r.json();
+    cardImage.src = d.image_uris.normal;
+    cardImage.style.display = 'block';
+    imgHint.style.display = 'none';
+  }
+
+  function exportCSV() {
+    let csv = 'Name,Quantity,Price\n';
+    cards.forEach(c => csv += `${c.name},${c.qty},${c.price ?? ''}\n`);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
+    a.download = 'mtg_buylist.csv';
+    a.click();
+  }
+</script>
+
+</body>
+</html>
